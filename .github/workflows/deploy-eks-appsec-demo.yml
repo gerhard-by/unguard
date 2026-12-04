@@ -14,6 +14,15 @@ name: Deploy to EKS (appsec-demo)
 #   - no --create-namespace -- namespaces are cluster-scoped
 
 on:
+  # Nightly open/close cycle for the C-level demo (Dynatrace retention is 30 days, so a one-off
+  # resolved finding ages out). The fixed image carries S-876 (CVE-2026-101356) and the latest
+  # main build does not: `fixed` at 04:07 UTC opens it, `vulnerable` at 05:07 UTC resolves it,
+  # about 20 minutes later. Both are off-minute on purpose (GitHub delays runs at the top of the
+  # hour). Scheduled runs only use the workflow file on the default branch. Times are UTC, so
+  # European business hours (06:00 UTC in summer) start after the cycle has finished.
+  schedule:
+    - cron: '7 4 * * *'   # fixed
+    - cron: '7 5 * * *'   # vulnerable
   workflow_dispatch:
     inputs:
       variant:
@@ -41,12 +50,20 @@ on:
         type: boolean
         default: true
 
+# One deploy at a time: a manual run and a scheduled run must not overlap.
+# Queue instead of cancelling, a half-applied Helm release is worse than a late run.
+concurrency:
+  group: appsec-demo-deploy
+  cancel-in-progress: false
+
 permissions:
   id-token: write
   contents: read
   packages: read
 
 env:
+  # Scheduled runs have no inputs: pick the variant from the cron entry that fired.
+  RUN_VARIANT: ${{ inputs.variant || (github.event.schedule == '7 4 * * *' && 'fixed' || 'vulnerable') }}
   CLUSTER_NAME: perform26
   AWS_REGION: us-east-1
   K8S_NAMESPACE: appsec-demo
@@ -82,7 +99,7 @@ jobs:
       # than reaching Helm.
       - name: Validate inputs
         env:
-          VARIANT: ${{ inputs.variant }}
+          VARIANT: ${{ env.RUN_VARIANT }}
           VULN_OVERRIDE: ${{ inputs.vulnerable_version_override }}
           FIXED_OVERRIDE: ${{ inputs.fixed_version_override }}
         run: |
@@ -160,7 +177,7 @@ jobs:
         id: versions
         env:
           CHART_NAMESPACE: ${{ steps.chart.outputs.namespace }}
-          VARIANT: ${{ inputs.variant }}
+          VARIANT: ${{ env.RUN_VARIANT }}
           VULN_OVERRIDE: ${{ inputs.vulnerable_version_override }}
           FIXED_OVERRIDE: ${{ inputs.fixed_version_override }}
         run: |
@@ -250,7 +267,7 @@ jobs:
         env:
           CHART_NAMESPACE: ${{ steps.chart.outputs.namespace }}
           CHART_VERSION: ${{ steps.versions.outputs.chart_version }}
-          VARIANT: ${{ inputs.variant }}
+          VARIANT: ${{ env.RUN_VARIANT }}
           FIX_TAG: ${{ steps.versions.outputs.fix_tag }}
         run: |
           set -euo pipefail
@@ -361,13 +378,13 @@ jobs:
             --set envoyProxy.service.type=LoadBalancer \
             --set ragService.enabled=true \
             --set ollama.enabled=false \
-            --set maliciousLoadGenerator.enabled=${{ inputs.run_malicious_load_generator }} \
+            --set maliciousLoadGenerator.enabled=${{ github.event_name == 'schedule' && 'true' || inputs.run_malicious_load_generator }} \
             "${OVERRIDES[@]}" \
             --force-conflicts
 
       - name: Report deployed images
         env:
-          VARIANT: ${{ inputs.variant }}
+          VARIANT: ${{ env.RUN_VARIANT }}
         run: |
           set -euo pipefail
           echo "Requested variant: ${VARIANT}"
