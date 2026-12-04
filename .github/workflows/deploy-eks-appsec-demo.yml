@@ -337,6 +337,9 @@ jobs:
           # edit here. labels.common lands on both the workload metadata and
           # the pod template (chart/templates/_helpers.tpl: renderLabels), and
           # a label VALUE cannot hold a URL, hence owner and repo separately.
+          # dt.owner is the Dynatrace team ownership label (only dt.owner or owner
+          # are accepted as ownership keys); its value must match the team
+          # identifier in Settings > Ownership exactly.
           # No --wait: the goal is "button -> the new image is applied so OneAgent
           # can scan it", not "wait for every pod to be Ready". helm creates the
           # new ReplicaSet the moment it applies, so the changed process starts
@@ -354,6 +357,7 @@ jobs:
             --set localDev.enabled=false \
             --set "labels.common.dt\.github\.owner=${{ github.repository_owner }}" \
             --set "labels.common.dt\.github\.repository=${{ github.event.repository.name }}" \
+            --set "labels.common.dt\.owner=Team_Unguard" \
             --set envoyProxy.service.type=LoadBalancer \
             --set ragService.enabled=true \
             --set ollama.enabled=false \
